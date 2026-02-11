@@ -1,28 +1,13 @@
 #!/bin/bash
-
-#=====================================================================================
-# This version of publish uses yq to convert yaml to json but it does handle the
-#  "UTF-16 surrogate pairs" — two escape sequences that together represent
-#   one character outside the Basic Multilingual Plane.
-#
-# for ADDITIONAL USCDI (bolded) in the short.
-#
-# Options:
-#  1. No change, use pyyaml parser
-#  2. switch to yq and use ALL CAPS
-#  3. extension? does not work - tried http://hl7.org/fhir/StructureDefinition/rendering-markdown and http://hl7.org/fhir/StructureDefinition/rendering-xhtml
-#
-#=====================================================================================
 # exit when any command fails
 set -e
 trap "echo '================================================================='; echo '=================== publish.sh DONE! ==================='; echo '================================================================='" EXIT
 trap "echo '================================================================='; echo '=================== publish.sh ERROR! ==================='; echo '================================================================='" ERR
 
-while getopts abcdefghijklmnopqrstuvwxyzC option;
+while getopts bcdefghijklmnopqrstuvwxyzCV option;
 do
  case "${option}"
  in
- a) COPY_SPS=1;;
  b) DEBUG_ON='-debug';;
  c) COPY_CSV=1;;
  d) IN_DOCS=1;;
@@ -46,18 +31,19 @@ do
  y) YAML_JSON=1;;
  z) DEL_TEMP=1;;
  C) DEL_CACHE=1;;
+ V) VSACURI=1;;
  esac
 
 done
 
 # ========= Globals  =================
 NA='http://tx.fhir.org'
-# GEN_OFF=''
-# VAL_OFF=''
+ig_path="$HOME/Downloads" # **THE LOCATION OF `org.hl7.fhir.igpublisher.jar` NEEDS TO BE CONFIGURED FOR YOUR LOCAL INSTALL **  ====
 inpath=input
 examples="$inpath"/examples
 resources="$inpath"/resources
 fsh_resources="fsh-generated/resources"
+data="$inpath"/data
 
 if [[ $IN_DOCS ]]; then
   outpath=docs
@@ -85,7 +71,6 @@ echo === Publish $SOURCE IG!!! $(date -u) ===
 echo "================================================================="
 echo "Optional Parameters"
 echo "================================================================="
-echo "-a copy searchparameter excel sheet to data folder as csv file for creating SP artifacts = $COPY_SPS"
 echo "-b Turns on debugging (this produces extra logging, and can be verbose) = $DEBUG_ON"
 echo "-c copy data csv files and created excel files to the image/tables folder = $COPY_CSV"
 echo "-d flag if output in "docs" folder = $IN_DOCS"
@@ -109,6 +94,7 @@ echo "-x remove change highlighting from all markdown files =  $REM_HIGHLIGHT"
 echo "-y delete all json files and tranform all yaml files to json files = $YAML_JSON"
 echo "-z delete the template and temp directories before publishing (slows build but needed when rename files and change templates)= $DEL_TEMP"
 echo "-C delete the input-cache before publishing (slows build but needed when rename files and change templates)= $DEL_TEMP"
+echo "-V update the vsacname-fhiruri-map.csv file for US Core = $VSACURI"
 echo "================================================================="
 echo getting rid of .DS_Store files since they gum up the igpublisher....
 find $PWD -name '.DS_Store' -type f -delete
@@ -116,7 +102,7 @@ sleep 1
 
 if [[ $# >  0 ]]; then # check CSV Files
 
-  CSV_FILE="input/data/profile_metadata.csv"
+  CSV_FILE="$data"/profile_metadata.csv
   echo "CSV = $CSV_FILE"
   if [ -f "$CSV_FILE" ]; then
     echo ""
@@ -137,7 +123,7 @@ if [[ $# >  0 ]]; then # check CSV Files
     sleep 1
   fi
 
-  CSV_FILE="input/data/provenance-elements.csv"
+  CSV_FILE="$data"/provenance-elements.csv
   echo "CSV = $CSV_FILE"
   if [ -f "$CSV_FILE" ]; then
     echo ""
@@ -159,7 +145,7 @@ if [[ $# >  0 ]]; then # check CSV Files
     sleep 1
   fi
 
-  CSV_FILE="input/data/uscdi-table.csv"
+  CSV_FILE="$data"/uscdi-table.csv
   echo "CSV = $CSV_FILE"
   if [ -f "$CSV_FILE" ]; then
     echo ""
@@ -181,7 +167,7 @@ if [[ $# >  0 ]]; then # check CSV Files
     sleep 1
   fi
 
-  CSV_FILE="input/data/search_requirements.csv"
+  CSV_FILE="$data"/search_requirements.csv
   echo "CSV = $CSV_FILE"
   if [ -f "$CSV_FILE" ]; then
     echo ""
@@ -239,6 +225,30 @@ fi
 #   echo ""
 #   sleep 1
 # fi
+
+if [[ $VSACURI ]]; then
+URL="https://cts.nlm.nih.gov/fhir/metadata"
+VSACURI_MAP="$data"/vsacname-fhiruri-map.csv
+  echo ""
+  echo "===================================================================="
+  echo "Update $VSACURI_MAP file for US Core"
+  echo "VSAC source at $URL"
+  #Fetch the JSON and process it with jq to create markdown table
+  curl -s "$URL" | jq -r '
+  .extension |  # Extract the extensions array
+    ["VSAC Code System Name,FHIR URI"] +    # Create CSV header
+  (map(    # Process each extension into a table row and sort
+    .extension as $ext |
+    [$ext[] | select(.url == "name") | .valueString] as $name |   # Get name from valueString where url is "name"
+    [$ext[] | select(.url == "system") | .valueUri] as $system |    # Get system from valueUri where url is "system"
+    ($name[0] // "N/A") + "," + ($system[0] // "N/A")      # Create CCSV row
+  )| sort
+    )
+    | join("\n")' | tee $outfile      # Join all lines with newlines
+  echo "===================================================================="
+  echo ""
+  sleep 1
+fi
 
 if [[ $DEL_TEMP ]]; then
 echo "================================================================="
@@ -384,17 +394,15 @@ if [[ $YAML_JSON ]]; then
 
 if [[ $UPDATE_PUB ]]; then
 puburl=https://github.com/HL7/fhir-ig-publisher/releases/latest/download/publisher.jar
-path1=~/Downloads/org.hl7.fhir.igpublisher.jar
-path2=~/Downloads/org.hl7.fhir.igpublisher-old.jar
-path3=../../../Downloads/org.hl7.fhir.igpublisher.jar
-path4=../../../Downloads/org.hl7.fhir.igpublisher-old.jar
+path1="$ig_path"/org.hl7.fhir.igpublisher.jar
+path2="$ig_path"/org.hl7.fhir.igpublisher-old.jar
 echo "========================================================================"
 echo "Downloading most recent publisher from $puburl to:"
 echo ~/Downloads/org.hl7.fhir.igpublisher.jar
 echo "... it's ~100 MB, so this may take a bit"
 echo "========================================================================"
-mv $path1 $path2 || mv $path3 $path4
-curl -L $puburl -o $path1 || curl -L $puburl -o $path3
+mv $path1 $path2
+curl -L $puburl -o $path1
 echo "===========================   Done  ===================================="
 sleep 3
 fi
@@ -534,73 +542,84 @@ fi
 
 if [[ $IG_PUBLISH ]]; then
 
-  echo "# ================================================="
-  echo "# ==== checking if All JSON files are valid.  ====="
-  echo "# ================================================="
-
-  for file in "$examples"/*.json "$resources"/*.json fsh-generated/resources/*.json
-  do
-      [ -f "$file" ] || continue # Skip if the glob didn't match any files (the pattern itself is returned)
-      if ! jq . "$file" > /dev/null; then
-          echo "❌ ERROR: Invalid JSON in $file"
-          echo "jq says: $(jq . "$file" 2>&1 >/dev/null | sed 's/^/    /')"
-          exit 1
-      fi
+  files=()                                        # 1. Start with an empty array
+  for dir in "$resources" "$fsh_resources" "$examples"; do  # 2. Loop over each directory
+    for f in "$dir"/*.json; do                    # 3. Loop over each .json glob match
+      [ -f "$f" ] && files+=("$f")                # 4. Only add it if it's a real file
+    done
   done
-  echo "✅ All JSON files are valid."
-  sleep 1
 
-  echo "# ================================================="
-  echo "# ==== checking for duplicate resource ids in JSON files.  ====="
-  echo "# ================================================="
+  if [ ${#files[@]} -eq 0 ]; then
+  echo "✅ No JSON files found to check"
+  else
+    echo "# ================================================="
+    echo "# ==== checking if All JSON files are valid.  ====="
+    echo "# ================================================="
 
-  output=$(jq -n -r '
-    [inputs | {resourceType, id, file: input_filename}] |
-    group_by({resourceType, id}) |
-    map(select(length > 1)) |
-    if length == 0 then
-      "✅ No duplicates resource ids found"
-    else
-      "❌ Duplicates resource ids found:\n" + (
-        map(
-          "\n🔄 Resource: \(.[0].resourceType)/\(.[0].id) (\(length) copies)" +
-          "\n  📁 Files:" +
-          (map("\n    - \(.file)") | join(""))
-        ) | join("")
-      )
-    end
-  ' "$resources"/*.json "$fsh_resources"/*.json $examples/*.json)
+    for file in "${files[@]}"    #"$examples"/*.json "$resources"/*.json fsh-generated/resources/*.json
+    do
+        [ -f "$file" ] || continue # Skip if the glob didn't match any files (the pattern itself is returned)
+        if ! jq . "$file" > /dev/null; then
+            echo "❌ ERROR: Invalid JSON in $file"
+            echo "jq says: $(jq . "$file" 2>&1 >/dev/null | sed 's/^/    /')"
+            exit 1
+        fi
+    done
+    echo "✅ All JSON files are valid."
+    sleep 1
 
-  echo "$output"
+    echo "# ================================================="
+    echo "# ==== checking for duplicate resource ids in JSON files.  ====="
+    echo "# ================================================="
 
-  # Exit with error code if duplicates found
-  if [[ "$output" == *"❌"* ]]; then
-    exit 1
+    output=$(jq -n -r '
+      [inputs | {resourceType, id, file: input_filename}] |
+      group_by({resourceType, id}) |
+      map(select(length > 1)) |
+      if length == 0 then
+        "✅ No duplicates resource ids found"
+      else
+        "❌ Duplicates resource ids found:\n" + (
+          map(
+            "\n🔄 Resource: \(.[0].resourceType)/\(.[0].id) (\(length) copies)" +
+            "\n  📁 Files:" +
+            (map("\n    - \(.file)") | join(""))
+          ) | join("")
+        )
+      end
+    ' "${files[@]}") #"$resources"/*.json "$fsh_resources"/*.json $examples/*.json)
+
+    echo "$output"
+
+    # Exit with error code if duplicates found
+    if [[ "$output" == *"❌"* ]]; then
+      exit 1
+    fi
+    sleep 1
+
+    echo "# ================================================="
+    echo "# ==== checking for nulls in JSON files.  ====="
+    echo "# ================================================="
+
+    for file in "${files[@]}" #"$examples"/*.json "$resources"/*.json fsh-generated/resources/*.json
+    do
+        [ -f "$file" ] || continue # Skip if the glob didn't match any files (the pattern itself is returned)
+        path=$(jq -r 'paths(type == "null" or (type == "array" and length == 0)) | join(".")' "$file" 2>/dev/null | head -1)
+        if [ -n "$path" ]; then
+            # Found something bad
+            echo "❌ Error: Found null or empty array in $file at: $path"
+            exit 1
+        fi
+    done
+      echo "✅ No null values or empty arrays."
+    sleep 1
   fi
-  sleep 1
-
-  echo "# ================================================="
-  echo "# ==== checking for nulls in JSON files.  ====="
-  echo "# ================================================="
-
-  for file in "$examples"/*.json "$resources"/*.json fsh-generated/resources/*.json
-  do
-      [ -f "$file" ] || continue # Skip if the glob didn't match any files (the pattern itself is returned)
-      path=$(jq -r 'paths(type == "null" or (type == "array" and length == 0)) | join(".")' "$file" 2>/dev/null | head -1)
-      if [ -n "$path" ]; then
-          # Found something bad
-          echo "❌ Error: Found null or empty array in $file at: $path"
-          exit 1
-      fi
-  done
-    echo "✅ No null values or empty arrays."
-  sleep 1
 
 echo "================================================================="
 echo getting path = ...................................................
-path=~/Downloads/org.hl7.fhir.igpublisher.jar
+path="$ig_path"/org.hl7.fhir.igpublisher.jar
 if [[ $PUB ]]; then
-path=~/Downloads/org.hl7.fhir.igpublisher-old.jar
+path="$ig_path"/org.hl7.fhir.igpublisher-old.jar
 fi
 echo $path
 echo "================================================================="
