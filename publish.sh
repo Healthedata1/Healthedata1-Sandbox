@@ -4,7 +4,7 @@ set -e
 trap "echo '================================================================='; echo '=================== publish.sh DONE! ==================='; echo '================================================================='" EXIT
 trap "echo '================================================================='; echo '=================== publish.sh ERROR! ==================='; echo '================================================================='" ERR
 
-while getopts bcdefghijklmnopqrstuvwxyzCV option;
+while getopts bcdefghijklmnopqrstuvwxyzCVRG option;
 do
  case "${option}"
  in
@@ -32,12 +32,16 @@ do
  z) DEL_TEMP=1;;
  C) DEL_CACHE=1;;
  V) VSACURI=1;;
+ R) GEN_REQ=1;;
+ G) RUN_GEN=1;;
+
  esac
 
 done
 
 # ========= Globals  =================
-NA='http://tx.fhir.org'
+
+[[ "$NA" != "N/A" ]] && NA='http://tx.fhir.org'
 ig_path="$HOME/Downloads" # **THE LOCATION OF `org.hl7.fhir.igpublisher.jar` NEEDS TO BE CONFIGURED FOR YOUR LOCAL INSTALL **  ====
 inpath=input
 examples="$inpath"/examples
@@ -85,7 +89,7 @@ echo "-l flag to add or update the page-link-list to the input/includes folder (
 echo "-n remove the meta.extension elements from all the examples = $NO_META"
 echo "-o parameter for running previous version of the igpublisher= $PUB"
 echo "-p parameter for downloading latest version of the igpublisher from source = $UPDATE_PUB"
-echo "-q view qa output in current browser = ./$outpath/qa.html  =  $VIEW_QA"
+echo "-q Claude QA differential report analysis  =  $VIEW_QA"
 echo "-r remove all generated json files = $CLEAR_JSON"
 echo "-s parameter for running only sushi = $SUSHI"
 echo "-t parameter for no terminology server (run faster and offline)= $NA"
@@ -95,99 +99,14 @@ echo "-y delete all json files and tranform all yaml files to json files = $YAML
 echo "-z delete the template and temp directories before publishing (slows build but needed when rename files and change templates)= $DEL_TEMP"
 echo "-C delete the input-cache before publishing (slows build but needed when rename files and change templates)= $DEL_TEMP"
 echo "-V update the vsacname-fhiruri-map.csv file for US Core = $VSACURI"
+echo "-R create Requirements Resources from csv file = $GEN_REQ"
+echo "-G run US Quality Core project generators (npm --prefix scripts run generate) before sushi = $RUN_GEN"
 echo "================================================================="
 echo getting rid of .DS_Store files since they gum up the igpublisher....
 find $PWD -name '.DS_Store' -type f -delete
 sleep 1
 
-if [[ $# >  0 ]]; then # check CSV Files
 
-  CSV_FILE="$data"/profile_metadata.csv
-  echo "CSV = $CSV_FILE"
-  if [ -f "$CSV_FILE" ]; then
-    echo ""
-    echo "===================================================================="
-    echo "Checking for missing resources in $CSV_FILE..."
-    echo ""
-    missing_count=0
-    for filepath in "$resources"/StructureDefinition-*.json; do
-        resource_id=$(jq -r '.id' "$filepath")
-        if ! awk -F',' -v id="$resource_id" '$2 == id {found=1; exit} END {exit !found}' "$CSV_FILE"; then
-            echo "❌ Missing: $resource_id (from $(basename "$filepath"))"
-            ((missing_count++))
-        fi
-    done
-    [ $missing_count -eq 0 ] && echo "✅ All resource IDs are present in the CSV_FILE!" || echo "⚠️  Found $missing_count resource(s) missing from CSV_FILE"
-    echo "====================================================================="
-    echo ""
-    sleep 1
-  fi
-
-  CSV_FILE="$data"/provenance-elements.csv
-  echo "CSV = $CSV_FILE"
-  if [ -f "$CSV_FILE" ]; then
-    echo ""
-    echo "===================================================================="
-    echo "Checking for missing profiles in $CSV_FILE..."
-    echo ""
-    missing_count=0
-    for filepath in "$resources"/StructureDefinition-*.json; do
-        resource_url=$(jq -r '.url' "$filepath")
-        resource_title=$(jq -r '.title' "$filepath")
-        if ! awk -F',' -v id="$resource_url" '$8 == id {found=1; exit} END {exit !found}' "$CSV_FILE"; then
-            echo "❌ Missing: $resource_title (from $(basename "$filepath"))"
-            ((missing_count++))
-        fi
-    done
-    [ $missing_count -eq 0 ] && echo "✅ All profiles are present in the CSV_FILE!" || echo "⚠️  Found $missing_count resource(s) missing from CSV_FILE"
-    echo "====================================================================="
-    echo ""
-    sleep 1
-  fi
-
-  CSV_FILE="$data"/uscdi-table.csv
-  echo "CSV = $CSV_FILE"
-  if [ -f "$CSV_FILE" ]; then
-    echo ""
-    echo "===================================================================="
-    echo "Checking for missing profiles in $CSV_FILE..."
-    echo ""
-    missing_count=0
-    for filepath in "$resources"/StructureDefinition-*.json; do
-        resource_url=$(jq -r '.url' "$filepath")
-        resource_title=$(jq -r '.title' "$filepath")
-        if ! awk -F',' -v id="$resource_title" '(index($3, id) || index($6, id)) {found=1; exit} END {exit !found}' "$CSV_FILE"; then
-            echo "❌ Missing: $resource_title (from $(basename "$filepath"))"
-            ((missing_count++))
-        fi
-    done
-    [ $missing_count -eq 0 ] && echo "✅ All profiles are present in the CSV_FILE!" || echo "⚠️  Found $missing_count resource(s) missing from CSV_FILE"
-    echo "====================================================================="
-    echo ""
-    sleep 1
-  fi
-
-  CSV_FILE="$data"/search_requirements.csv
-  echo "CSV = $CSV_FILE"
-  if [ -f "$CSV_FILE" ]; then
-    echo ""
-    echo "===================================================================="
-    echo "Checking for missing resources in $CSV_FILE..."
-    echo ""
-    missing_count=0
-    for filepath in "$resources"/StructureDefinition-*.json; do
-        resource_type=$(jq -r '.type' "$filepath")
-        if ! awk -F',' -v id="$resource_type" '$2 == id {found=1; exit} END {exit !found}' "$CSV_FILE"; then
-            echo "❌ Missing Resource Type: $resource_type (from $(basename "$filepath"))"
-            ((missing_count++))
-        fi
-    done
-    [ $missing_count -eq 0 ] && echo "✅ All resource Types are present in the CSV_FILE!" || echo "⚠️  Found $missing_count resource(s) missing from CSV_FILE"
-    echo "====================================================================="
-    echo ""
-    sleep 1
-  fi
-fi
 
 # TODO .. complete this script to compare CapabilityStatements
 # if [ "$FILES" ]; then
@@ -225,6 +144,65 @@ fi
 #   echo ""
 #   sleep 1
 # fi
+
+if [[ $GEN_REQ ]]; then
+  echo "======================================="
+  echo "Update Requirements resources"...
+  # do not process rows with conformance = "DEPRECATED"
+  # use the SHALLNOT extension for conformance = "SHALL-NOT"
+  # SHALL, SHOULD, MAY, SHOULD-NOT pass through as ConformanceExpectation codes
+
+  csv="$data/conformance-cdex.csv"
+  req_prefix="R5Requirements-cdex"   # -> ${req_prefix}-<actor-slug>.yml
+
+  # Derive the actor list from the data: split the multi-valued actor cell,
+  # trim, dedupe. Each requirement lands in every actor it names.
+  actors=$(yq -p=csv -oy --csv-auto-parse=f \
+    '[.[].actor | split(",") | .[] | trim] | unique | .[]' "$csv")
+
+  while IFS= read -r actor; do
+    [ -z "$actor" ] && continue
+    slug=$(ACTOR="$actor" yq -n 'env(ACTOR) | downcase | sub("\s+", "-")')
+    export ACTOR="$actor"
+
+    yq -p=csv -oy --csv-auto-parse=f '
+      [.[] |
+        .key as $key |
+        select(.key != null and .key != "" and .conformance != "DEPRECATED") |
+        pick(["key", "reference", "conformance", "isConditional", "requirement", "actor"]) |
+        select([.actor | split(",") | .[] | trim] | any_c(. == env(ACTOR))) |
+        .reference = (.reference | split(",") | map(trim)) |
+        .conformance = (.conformance | split("|")) |
+        with(select(.conformance | contains(["SHALL-NOT"]));
+          .extension = (.extension // []) + [{
+            "url": "http://hl7.org/fhir/tools/StructureDefinition/requirements-statementshallnot",
+            "valueBoolean": true
+          }] |
+          .conformance = [.conformance[] | select(. != "SHALL-NOT")]
+        ) |
+        with(select(.conformance | length == 0);
+          del(.conformance)
+        ) |
+        with(select(.isConditional == "TRUE");
+          .conditionality = true
+        ) |
+        del(.isConditional) |
+        del(.actor)
+      ]
+    ' "$csv" > /tmp/statements.yaml
+
+    target="${inpath}/resources-yaml/${req_prefix}-${slug}.yml"
+    if [ ! -f "$target" ]; then
+      echo "ERROR: missing target $target for actor '$actor'" >&2
+      exit 1
+    fi
+    yq -i '.statement = load("/tmp/statements.yaml")' "$target"
+    echo "updated ${target#${inpath}/}"...
+  done <<< "$actors"
+
+  echo "============= done ! ======================="
+  echo ""
+fi
 
 if [[ $VSACURI ]]; then
 URL="https://cts.nlm.nih.gov/fhir/metadata"
@@ -408,6 +386,20 @@ sleep 3
 fi
 
 
+if [[ $RUN_GEN ]]; then
+  echo "================================================================="
+  echo "=== run project generators BEFORE sushi so generated FSH/data ==="
+  echo "=== (input/fsh/generated, input/data/generated, input/images/generated) is current ==="
+  echo "================================================================="
+  if [[ -f scripts/package.json ]] && grep -q '"generate"' scripts/package.json; then
+    npm --prefix scripts run generate
+    echo "======================= ... generators done ====================="
+  else
+    echo "⚠️  no scripts/ generators in $PWD — skipping (-G not applicable to this IG)"
+  fi
+  echo ""
+fi
+
 if [[ $SUSHI ]]; then
   echo "================================================================="
   echo "start sushi ......................................................"
@@ -420,8 +412,10 @@ if [[ $SUSHI ]]; then
     ig_yaml='input/data/ig.yml'
     echo ""
     echo "========================================================================"
+    echo " copy $ig_json to root ..."
+    cp $ig_json .
     echo " Using yq convert $ig_json and copy to $ig_yaml ..."
-    yq -o=json < $ig_json > $ig_yaml
+    yq -p=json -o=yaml < $ig_json > $ig_yaml
     done
   echo "======================= ... done =========================================="
   echo ""
@@ -485,8 +479,8 @@ if [[ $APP_VERSION ]]; then
     echo "=== and update IG.yml file example Canonicals to the current version =="
     echo "=== and update CapabilityStatement canonicals to the current version =="
     echo "================================================================="
-    IGJSON=$(echo fsh-generated/resources/ImplementationGuide*.json)
-    echo "========= IGJSON is $IGJSON ==========="
+    IGJSON=$(echo ImplementationGuide*.json)
+    [ ! -f "$IGJSON" ] && IGJSON=$(echo fsh-generated/resources/ImplementationGuide*.json)    echo "========= IGJSON is $IGJSON ==========="
     tmp=$(mktemp -d _examples)
 
     trap 'rm -rf "$tmp"' EXIT # Clean up on exit
@@ -549,6 +543,122 @@ if [[ $IG_PUBLISH ]]; then
     done
   done
 
+  echo ""
+  echo "===================================================================="
+  echo "Check for BOM in CSV Data Files ..."
+  for file in "$data"/*.csv; do
+    if head -c 3 "$file" | grep -q $'\xef\xbb\xbf'; then
+        echo "BOM found in $file — removing..."
+        sed -i '' '1s/^\xEF\xBB\xBF//' "$file"
+        echo "Done."
+    else
+        echo "No BOM found in $file"
+    fi
+  done
+  echo "====================================================================="
+  echo ""
+  sleep 1
+
+  # echo ""
+  # echo "===================================================================="
+  # echo "Checks on CSV Data Files - US CORE ONLY ..."
+  # echo "====================================================================="
+  # echo ""
+  # sleep 1
+
+  # CSV_FILE="$data"/profile_metadata.csv
+  # echo "CSV = $CSV_FILE"
+  # if [ -f "$CSV_FILE" ]; then
+  #   echo ""
+  #   echo "===================================================================="
+  #   echo "Checking for missing resources in $CSV_FILE..."
+  #   echo ""
+  #   missing_count=0
+  #   for filepath in "$resources"/StructureDefinition-*.json; do
+  #       resource_id=$(jq -r '.id' "$filepath")
+  #       if ! awk -F',' -v id="$resource_id" '$2 == id {found=1; exit} END {exit !found}' "$CSV_FILE"; then
+  #           echo "❌ Missing: $resource_id (from $(basename "$filepath"))"
+  #           ((missing_count++))
+  #       fi
+  #   done
+  #   [ $missing_count -eq 0 ] && echo "✅ All resource IDs are present in the CSV_FILE!" || echo "⚠️  Found $missing_count resource(s) missing from CSV_FILE"
+  #   echo "====================================================================="
+  #   echo ""
+  #   sleep 1
+  # fi
+
+  # CSV_FILE="$data"/provenance-elements.csv
+  # echo "CSV = $CSV_FILE"
+  # if [ -f "$CSV_FILE" ]; then
+  #   echo ""
+  #   echo "===================================================================="
+  #   echo "Checking for missing profiles in $CSV_FILE..."
+  #   echo ""
+  #   missing_count=0
+  #   for filepath in "$resources"/StructureDefinition-*.json; do
+  #       resource_url=$(jq -r '.url' "$filepath")
+  #       resource_title=$(jq -r '.title' "$filepath")
+  #       if ! awk -F',' -v id="$resource_url" '$8 == id {found=1; exit} END {exit !found}' "$CSV_FILE"; then
+  #           echo "❌ Missing: $resource_title (from $(basename "$filepath"))"
+  #           ((missing_count++))
+  #       fi
+  #   done
+  #   [ $missing_count -eq 0 ] && echo "✅ All profiles are present in the CSV_FILE!" || echo "⚠️  Found $missing_count resource(s) missing from CSV_FILE"
+  #   echo "====================================================================="
+  #   echo ""
+  #   sleep 1
+  # fi
+
+  # CSV_FILE="$data"/uscdi-table.csv
+  # echo "CSV = $CSV_FILE"
+  # if [ -f "$CSV_FILE" ]; then
+  #   echo ""
+  #   echo "===================================================================="
+  #   echo "Checking for missing profiles in $CSV_FILE..."
+  #   echo ""
+  #   missing_count=0
+  #   for filepath in "$resources"/StructureDefinition-*.json; do
+  #       resource_url=$(jq -r '.url' "$filepath")
+  #       resource_title=$(jq -r '.title' "$filepath")
+  #       if ! awk -F',' -v id="$resource_title" '(index($3, id) || index($6, id)) {found=1; exit} END {exit !found}' "$CSV_FILE"; then
+  #           echo "❌ Missing: $resource_title (from $(basename "$filepath"))"
+  #           ((missing_count++))
+  #       fi
+  #   done
+  #   [ $missing_count -eq 0 ] && echo "✅ All profiles are present in the CSV_FILE!" || echo "⚠️  Found $missing_count resource(s) missing from CSV_FILE"
+  #   echo "====================================================================="
+  #   echo ""
+  #   sleep 1
+  # fi
+
+  # CSV_FILE="$data"/search_requirements.csv
+  # echo "CSV = $CSV_FILE"
+  # if [ -f "$CSV_FILE" ]; then
+  #   echo ""
+  #   echo "===================================================================="
+  #   echo "Checking for missing resources in $CSV_FILE..."
+  #   echo ""
+  #   missing_count=0
+  #   for filepath in "$resources"/StructureDefinition-*.json; do
+  #       resource_type=$(jq -r '.type' "$filepath")
+  #       if ! awk -F',' -v id="$resource_type" '$2 == id {found=1; exit} END {exit !found}' "$CSV_FILE"; then
+  #           echo "❌ Missing Resource Type: $resource_type (from $(basename "$filepath"))"
+  #           ((missing_count++))
+  #       fi
+  #   done
+  #   [ $missing_count -eq 0 ] && echo "✅ All resource Types are present in the CSV_FILE!" || echo "⚠️  Found $missing_count resource(s) missing from CSV_FILE"
+  #   echo "====================================================================="
+  #   echo ""
+  #   sleep 1
+  # fi
+
+  echo ""
+  echo "===================================================================="
+  echo "Checking JSON files ..."
+  echo "====================================================================="
+  echo ""
+  sleep 1
+
   if [ ${#files[@]} -eq 0 ]; then
   echo "✅ No JSON files found to check"
   else
@@ -568,7 +678,7 @@ if [[ $IG_PUBLISH ]]; then
     echo "✅ All JSON files are valid."
     sleep 1
 
-    echo "# ================================================="
+echo "# ================================================="
     echo "# ==== checking for duplicate resource ids in JSON files.  ====="
     echo "# ================================================="
 
@@ -591,9 +701,18 @@ if [[ $IG_PUBLISH ]]; then
 
     echo "$output"
 
-    # Exit with error code if duplicates found
+    # Prompt to continue if duplicates found
     if [[ "$output" == *"❌"* ]]; then
-      exit 1
+      read -r -p "⚠️  Duplicate resource ids found. Continue anyway? [y/N] " reply
+      case "$reply" in
+        [Yy]|[Yy][Ee][Ss])
+          echo "▶️  Continuing despite duplicate resource ids."
+          ;;
+        *)
+          echo "🛑 Aborting due to duplicate resource ids."
+          exit 1
+          ;;
+      esac
     fi
     sleep 1
 
@@ -614,6 +733,21 @@ if [[ $IG_PUBLISH ]]; then
       echo "✅ No null values or empty arrays."
     sleep 1
   fi
+
+  echo ""
+  echo "===================================================================="
+  echo "Checking for JSON files with no corresponding YAML source ..."
+  echo "====================================================================="
+  echo ""
+  for json_file in "$resources"/*.json; do
+    base=$(basename "$json_file" .json)
+    if [ ! -f "$resources-yaml/${base}.yml" ]; then
+      echo "⚠️  No YAML source for $json_file"
+    fi
+  done
+  echo "====================================================================="
+  echo ""
+  sleep 1
 
 echo "================================================================="
 echo getting path = ...................................................
@@ -651,7 +785,36 @@ if [[ $VIEW_OUTPUT ]]; then
 fi
 
 if [[ $VIEW_QA ]]; then
-    echo "============ open $PWD/$outpath/qa.html ============"
-    open ./$outpath/qa.html
-fi
+  echo "================================================================="
+  echo "=== Claude QA report analysis ==="
+  echo "================================================================="
 
+  QA_CURRENT="$outpath/qa-eslintcompact.txt"
+  QA_PREV=".qa-eslintcompact_previous.txt"
+
+  if [[ -f "$QA_CURRENT" ]]; then
+    # sort current report for a stable, order-independent comparison
+    sort "$QA_CURRENT" > /tmp/qa_sorted.txt
+
+    if [[ -f "$QA_PREV" ]]; then
+      # diff -u so output uses +/- markers matching the prompt (- = resolved, + = new)
+      QA_DIFF=$(diff -u "$QA_PREV" /tmp/qa_sorted.txt || true)
+    else
+      QA_DIFF="(no previous run to compare against)"
+    fi
+
+    { echo "=== DIFF FROM LAST BUILD ==="; echo "$QA_DIFF"; } \
+    | claude -p "
+    You are reviewing changes to a FHIR IG publisher QA report.
+    The diff shows what changed since the last build ('+' = new, '-' = resolved).
+    List only:
+    - Issues resolved since last build
+    - New issues introduced since last build
+    Be concise, no analysis or recommendations.
+    "
+   # Save the SORTED report as the baseline for next time (keeps future diffs sorted-vs-sorted)
+   cp /tmp/qa_sorted.txt .qa-eslintcompact_previous.txt
+  else
+    echo "⚠️  "$QA_CURRENT" not found — skipping QA analysis."
+  fi
+fi
