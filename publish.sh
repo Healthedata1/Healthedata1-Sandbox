@@ -429,7 +429,7 @@ fi
 
 if [[ $NO_META ]]
 then
-  if compgen -G "$examples/*.json" = /dev/null
+  if compgen -G "$examples/*.json" > /dev/null
   then
     echo "================================================================="
     echo "===remove the meta extension element from all the examples in $examples==="
@@ -453,7 +453,7 @@ fi
 
 if [[ $NO_PROFILE ]]
 then
-  if compgen -G "$examples/*.json" = /dev/null
+  if compgen -G "$examples/*.json" > /dev/null
   then
     echo "=========================================================================="
     echo "===remove the meta profile element from all the examples in $examples ==="
